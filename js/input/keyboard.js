@@ -9,9 +9,13 @@ const BUTTON_KEYS = {
   ArrowDown: 'oct:-1',
   ArrowUp: 'oct:+1',
   ' ': 'transport',
+  Enter: 'play',
+  '-': 'bpm:-1',
+  '=': 'bpm:+1',
   F1: 'mode:smp',
   F2: 'mode:drum',
   F3: 'mode:key',
+  F4: 'mode:seq',
 };
 
 export function attachKeyboard() {

@@ -9,6 +9,12 @@ const PAD_ROWS = [
   [0, 1, 2, 3],
 ];
 
+/** SEQモードでは、パッドを左上から読む順に1〜16ステップとして使う */
+export function stepForPad(padIndex) {
+  const row = 3 - Math.floor(padIndex / 4); // 上の段が0
+  return row * 4 + (padIndex % 4);
+}
+
 export function buildPads(container) {
   const pads = [];
   for (const row of PAD_ROWS) {
@@ -31,7 +37,16 @@ export function renderPads(pads, state) {
     let label;
     let has;
     let root = false;
-    if (state.mode === 'key') {
+    let sel = false;
+    let playing = false;
+    if (state.mode === 'seq') {
+      const step = stepForPad(i);
+      const note = state.pattern[state.track][step];
+      label = note == null ? String(step + 1) : noteName(note);
+      has = note != null;
+      sel = state.seqStep === step;
+      playing = state.playStep === step;
+    } else if (state.mode === 'key') {
       const note = keyNote(i, state.octaves[state.track]);
       label = noteName(note);
       has = !!trackSlot;
@@ -39,11 +54,13 @@ export function renderPads(pads, state) {
     } else {
       label = String(i + 1);
       has = !!state.slots[i];
+      sel = state.selected === i;
     }
     if (el.textContent !== label) el.textContent = label;
     el.classList.toggle('has', has);
     el.classList.toggle('root', root);
-    el.classList.toggle('sel', state.mode !== 'key' && state.selected === i);
+    el.classList.toggle('sel', sel);
+    el.classList.toggle('play', playing);
   }
 }
 
@@ -56,10 +73,20 @@ export function renderControls(controlsEl, state) {
     b.classList.toggle('active', b.dataset.btn === `mode:${state.mode}`);
   }
   const transport = controlsEl.querySelector('#transport');
-  transport.hidden = state.mode !== 'smp';
   transport.classList.toggle('recording', state.recording);
+  transport.classList.toggle('armed', state.armed && (state.mode === 'key' || state.mode === 'drum'));
   transport.textContent = state.recording ? '■' : '●';
   transport.setAttribute('aria-label', state.recording ? '録音を止める' : '録音');
+
+  const playBtn = controlsEl.querySelector('#play');
+  playBtn.classList.toggle('playing', state.playing);
+  playBtn.textContent = state.playing ? '■' : '▶';
+  playBtn.setAttribute('aria-label', state.playing ? '停止' : '再生');
+
+  // SEQモードでは OCT−/OCT+ が「選んだステップの音を半音ずつ上げ下げ」になる
+  const seq = state.mode === 'seq';
+  controlsEl.querySelector('#octDown').textContent = seq ? 'NOTE−' : 'OCT−';
+  controlsEl.querySelector('#octUp').textContent = seq ? 'NOTE+' : 'OCT+';
 }
 
 /** OLED風の表示。draw(state) で描き直す */
@@ -101,6 +128,8 @@ export function createDisplay(canvas) {
     if (state.mode === 'key') {
       const o = state.octaves[state.track];
       where = `TR${state.track + 1} OCT${o > 0 ? '+' : ''}${o}`;
+    } else if (state.mode === 'seq') {
+      where = `TR${state.track + 1}`;
     } else {
       where = `S${String(slotIndex + 1).padStart(2, '0')}`;
     }
@@ -108,21 +137,26 @@ export function createDisplay(canvas) {
     g.textAlign = 'left';
     g.fillText(`${state.mode.toUpperCase()}  ${where}`, w * 0.03, h * 0.05);
 
-    const lat = state.latency;
-    if (lat) {
-      g.textAlign = 'right';
-      g.fillStyle = dim;
-      const total = Math.round(lat.base + lat.output);
-      g.fillText(`LAT ${total}ms`, w * 0.97, h * 0.05);
-    }
+    g.textAlign = 'right';
+    g.fillStyle = state.playing ? fg : dim;
+    g.fillText(`${state.bpm}BPM`, w * 0.97, h * 0.05);
 
-    // 2行目: 状況
+    // 2行目: 状況（右に音の遅れ）
     g.textAlign = 'left';
     g.fillStyle = state.message ? '#ff8a80' : fg;
     g.fillText(statusLine(state, slot), w * 0.03, h * 0.2);
+    const lat = state.latency;
+    if (lat && !state.message) {
+      g.textAlign = 'right';
+      g.fillStyle = dim;
+      g.fillText(`LAT ${Math.round(lat.base + lat.output)}ms`, w * 0.97, h * 0.2);
+    }
 
-    // 波形
-    if (state.holdProgress != null) {
+    // 波形（SEQモードは全トラックのパターン）
+    if (state.mode === 'seq') {
+      drawGrid(g, state);
+      if (state.holdProgress != null) drawHoldBar(g, state.holdProgress);
+    } else if (state.holdProgress != null) {
       drawHold(g, state.holdProgress, slot);
     } else if (state.recording) {
       drawLevel(g, state);
@@ -140,8 +174,17 @@ export function createDisplay(canvas) {
 
   function statusLine(state, slot) {
     if (state.message) return state.message;
+    if (state.holdProgress != null) return state.holdLabel;
+    if (state.mode === 'seq') {
+      if (!slot) return `TR${state.track + 1}は音が空き`;
+      const note = state.seqStep == null ? null : state.pattern[state.track][state.seqStep];
+      if (note != null) return `STEP${state.seqStep + 1} ${noteName(note)}`;
+      return `次の音 ${noteName(state.seqNote)}`;
+    }
+    if (state.armed && (state.mode === 'key' || state.mode === 'drum')) {
+      return state.playing ? '● 録音中' : '● ▶で録音';
+    }
     if (state.mode === 'smp') {
-      if (state.holdProgress != null) return '長押しで削除';
       if (state.recording) return `● REC ${state.recSeconds.toFixed(1)}s`;
       if (!slot) return '空き ●で録音';
       return `S ${slot.start.toFixed(2)}  E ${slot.end.toFixed(2)}`;
@@ -168,6 +211,10 @@ export function createDisplay(canvas) {
   // ●長押しの進み具合。いっぱいになると消える
   function drawHold(g, progress, slot) {
     if (slot) drawWave(g, slot, false, []);
+    drawHoldBar(g, progress);
+  }
+
+  function drawHoldBar(g, progress) {
     const r = wave();
     const barH = (r.bottom - r.top) * 0.18;
     const y = r.bottom - barH;
@@ -222,6 +269,41 @@ export function createDisplay(canvas) {
     }
   }
 
+  // SEQモード: 8トラック×16ステップの一覧。今のトラックの行を明るく、再生中の列を赤で示す
+  function drawGrid(g, state) {
+    const r = wave();
+    const cw = (r.right - r.left) / 16;
+    const ch = (r.bottom - r.top) / 8;
+    const pad = Math.max(1, Math.round(Math.min(cw, ch) * 0.15));
+    for (let t = 0; t < 8; t++) {
+      const y = r.top + t * ch;
+      if (t === state.track) {
+        g.fillStyle = 'rgba(232,244,255,0.12)';
+        g.fillRect(r.left, y, r.right - r.left, ch);
+      }
+      const row = state.pattern[t];
+      for (let s = 0; s < 16; s++) {
+        const x = r.left + s * cw;
+        if (row[s] != null) {
+          g.fillStyle = t === state.track ? fg : '#9aa6b0';
+          g.fillRect(x + pad, y + pad, cw - 2 * pad, ch - 2 * pad);
+        } else {
+          g.fillStyle = s % 4 === 0 ? '#3a4249' : '#22282d';
+          g.fillRect(x + cw / 2 - pad / 2, y + ch / 2 - pad / 2, pad, pad);
+        }
+      }
+    }
+    if (state.seqStep != null) {
+      g.strokeStyle = fg;
+      g.lineWidth = Math.max(1, dpr);
+      g.strokeRect(r.left + state.seqStep * cw + 0.5, r.top + state.track * ch + 0.5, cw - 1, ch - 1);
+    }
+    if (state.playStep >= 0) {
+      g.fillStyle = 'rgba(255,59,48,0.35)';
+      g.fillRect(r.left + state.playStep * cw, r.top, cw, r.bottom - r.top);
+    }
+  }
+
   /** 画面上のx（CSSピクセル）→ サンプル内の秒 */
   function xToTime(clientX, slot) {
     const rect = canvas.getBoundingClientRect();
@@ -236,7 +318,7 @@ export function createDisplay(canvas) {
 
 /** 表示中の波形はどのスロットか */
 export function targetSlot(state) {
-  return state.mode === 'key' ? state.track : state.selected;
+  return state.mode === 'key' || state.mode === 'seq' ? state.track : state.selected;
 }
 
 // 波形の縮小表示は重いので、スロットごとに1回だけ計算して覚えておく

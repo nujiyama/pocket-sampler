@@ -1,35 +1,49 @@
-// アプリ本体。入力層からのイベントを受けて、音源・録音・保存・画面をつなぐ。
+// アプリ本体。入力層からのイベントを受けて、音源・録音・シーケンサー・保存・画面をつなぐ。
 //
 // スロットとトラック:
 //   スロットは16個（DRUMモードの16パッド）。トラック1〜8はスロット1〜8の音を使う。
 //   KEYモードでは今のトラックの音を、16パッドで半音ずつ鳴らす。
+//   SEQモードでは16パッドが今のトラックの16ステップになる。
 import { resume, play, stopTagged, stopSample, makeBuffer, latencyMs, playheads } from './audio.js';
 import { keyNote, rateFor, clampOctave, BASE_NOTE } from './pitch.js';
 import { startRecording, stopRecording, isRecording, isSupported } from './recorder.js';
 import { saveSlot, saveSlotInfo, deleteSlot, loadSlots, saveState, loadState, requestPersist } from './store.js';
-import { buildPads, renderPads, renderControls, flashPad, createDisplay, targetSlot } from './ui.js';
+import { buildPads, renderPads, renderControls, flashPad, createDisplay, targetSlot, stepForPad } from './ui.js';
+import { createSequencer, emptyPattern, TRACKS } from './sequencer.js';
 import { onInput } from './input/bus.js';
 import { attachTouch } from './input/touch.js';
 import { attachKeyboard } from './input/keyboard.js';
 
-const TRACKS = 8;
 const MIN_RECORD_SECONDS = 0.05;
 const HOLD_TO_DELETE_MS = 1000;
-const MODES = ['smp', 'drum', 'key'];
+const MODES = ['smp', 'drum', 'key', 'seq'];
+const MIN_BPM = 40;
+const MAX_BPM = 240;
+const MIN_NOTE = 24; // C1
+const MAX_NOTE = 108; // C8
 
 const state = {
-  mode: 'drum', // 'smp' | 'drum' | 'key'
+  mode: 'drum', // 'smp' | 'drum' | 'key' | 'seq'
   track: 0, // 0-7
-  selected: 0, // REC/DRUMで選んでいるスロット 0-15
+  selected: 0, // SMP/DRUMで選んでいるスロット 0-15
   octaves: new Array(TRACKS).fill(0),
   slots: new Array(16).fill(null),
-  recording: false,
+  recording: false, // マイク録音中
   recSeconds: 0,
   recLevel: 0,
   lastNote: null,
   latency: null,
   holdProgress: null, // ●長押し中の進み 0-1（長押ししていないときは null）
+  holdLabel: '',
   message: '',
+  // シーケンサー
+  bpm: 120,
+  pattern: emptyPattern(),
+  playing: false,
+  armed: false, // KEY/DRUMで弾いた音をパターンに録る
+  seqStep: null, // SEQモードで選んでいるステップ 0-15
+  seqNote: BASE_NOTE, // SEQモードで空きのステップに入れる音
+  playStep: -1, // 今聞こえているステップ
 };
 
 const padsEl = document.getElementById('pads');
@@ -39,6 +53,11 @@ const overlay = document.getElementById('start');
 
 const pads = buildPads(padsEl);
 const display = createDisplay(canvas);
+const seq = createSequencer({
+  getSlot: (track) => state.slots[track],
+  getPattern: () => state.pattern,
+  getBpm: () => state.bpm,
+});
 let started = false;
 let messageTimer = 0;
 
@@ -51,12 +70,13 @@ function render() {
     frameRequested = false;
     if (started) state.latency = latencyMs();
     updateHold();
+    state.playStep = seq.visibleStep();
     renderPads(pads, state);
     renderControls(controlsEl, state);
     const heads = state.recording ? [] : playheads(state.slots[targetSlot(state)]);
     display.draw(state, heads);
-    // 鳴っている間は毎フレーム描き直して再生位置を動かす
-    if (heads.length || state.holdProgress != null) render();
+    // 鳴っている間・再生中・長押し中は毎フレーム描き直す
+    if (heads.length || state.holdProgress != null || state.playing) render();
   });
 }
 
@@ -70,10 +90,21 @@ function showMessage(text, ms = 2500) {
   render();
 }
 
+// 保存はまとめて少し遅らせる（BPMを長押しで変えている間に何度も書かないため）
+let persistTimer = 0;
 function persistState() {
-  saveState({ mode: state.mode, track: state.track, selected: state.selected, octaves: state.octaves }).catch(
-    () => {}
-  );
+  clearTimeout(persistTimer);
+  persistTimer = setTimeout(() => {
+    saveState({
+      mode: state.mode,
+      track: state.track,
+      selected: state.selected,
+      octaves: state.octaves,
+      bpm: state.bpm,
+      pattern: state.pattern,
+      seqNote: state.seqNote,
+    }).catch(() => {});
+  }, 300);
 }
 
 // ---- 入力 ----
@@ -84,12 +115,19 @@ onInput((ev) => {
     else padUp(ev.index);
   } else if (ev.type === 'button') {
     if (ev.name === 'transport') transport(ev.action);
-    else if (ev.action === 'down') button(ev.name);
+    else if (ev.action === 'down') buttonDown(ev.name);
+    else buttonUp(ev.name);
   }
 });
 
 function padDown(i, velocity = 1) {
   flashPad(pads, i, true);
+
+  if (state.mode === 'seq') {
+    editStep(stepForPad(i));
+    return;
+  }
+
   if (state.mode === 'key') {
     const slot = state.slots[state.track];
     if (!slot) return;
@@ -97,13 +135,15 @@ function padDown(i, velocity = 1) {
     stopTagged(`key${i}`, 0.01);
     play(slot, { rate: rateFor(note, slot.root), gain: velocity, tag: `key${i}` });
     state.lastNote = note;
+    state.seqNote = note;
+    if (state.armed) seq.record(state.track, note);
     render();
     return;
   }
 
   if (state.mode === 'smp') {
     if (state.recording) return; // 録音中は録音先を変えない
-    if (hold && hold.index !== i) cancelHold();
+    if (hold && hold.target.kind === 'sample' && hold.target.index !== i) cancelHold();
     state.selected = i;
     if (i < TRACKS) state.track = i;
     persistState();
@@ -112,6 +152,10 @@ function padDown(i, velocity = 1) {
   }
   const slot = state.slots[i];
   if (slot) play(slot, { gain: velocity, tag: `pad${i}` });
+  // DRUMでパッド1〜8を叩くと、そのトラックに元の高さで録る
+  if (state.mode === 'drum' && state.armed && i < TRACKS) {
+    seq.record(i, slot ? slot.root : BASE_NOTE);
+  }
   render();
 }
 
@@ -121,55 +165,174 @@ function padUp(i) {
   stopTagged(`key${i}`, 0.04);
 }
 
-function button(name) {
+// ---- SEQモードのステップ編集 ----
+// 空きをタップ → 「次の音」を入れて選ぶ。入っているステップをタップ → 選ぶ。選んでいるステップをもう一度 → 消す。
+function editStep(step) {
+  const row = state.pattern[state.track];
+  if (row[step] == null) {
+    row[step] = state.seqNote;
+    state.seqStep = step;
+    preview(row[step]);
+  } else if (state.seqStep === step) {
+    row[step] = null;
+    state.seqStep = null;
+  } else {
+    state.seqStep = step;
+    state.seqNote = row[step];
+    preview(row[step]);
+  }
+  persistState();
+  render();
+}
+
+// SEQモードの NOTE−/NOTE+。選んでいるステップ（なければ「次の音」）を半音ずつ動かす
+function shiftNote(delta) {
+  const row = state.pattern[state.track];
+  const clamp = (n) => Math.min(MAX_NOTE, Math.max(MIN_NOTE, n));
+  if (state.seqStep != null && row[state.seqStep] != null) {
+    row[state.seqStep] = clamp(row[state.seqStep] + delta);
+    state.seqNote = row[state.seqStep];
+  } else {
+    state.seqNote = clamp(state.seqNote + delta);
+  }
+  preview(state.seqNote);
+  persistState();
+}
+
+function preview(note) {
+  const slot = state.slots[state.track];
+  if (!slot) return;
+  stopTagged('preview', 0.01);
+  play(slot, { rate: rateFor(note, slot.root), tag: 'preview' });
+}
+
+// ---- ボタン ----
+// BPMとSEQモードのNOTEは押し続けると連続で変わる
+let repeat = null;
+
+function buttonDown(name) {
+  doButton(name);
+  const kind = name.split(':')[0];
+  if (kind === 'bpm' || (kind === 'oct' && state.mode === 'seq')) {
+    stopRepeat();
+    repeat = { name, timer: 0 };
+    repeat.timer = setTimeout(() => {
+      if (!repeat) return;
+      repeat.timer = setInterval(() => doButton(name), 70);
+    }, 400);
+  }
+}
+
+function buttonUp(name) {
+  if (repeat && repeat.name === name) stopRepeat();
+}
+
+function stopRepeat() {
+  if (!repeat) return;
+  clearTimeout(repeat.timer);
+  clearInterval(repeat.timer);
+  repeat = null;
+}
+
+function doButton(name) {
   const [kind, arg] = name.split(':');
   if (kind === 'mode') {
     if (state.recording || !MODES.includes(arg)) return;
     cancelHold();
     state.mode = arg;
     state.lastNote = null;
+    if (arg === 'smp' || arg === 'seq') state.armed = false;
     persistState();
+  } else if (kind === 'play') {
+    togglePlay();
   } else if (kind === 'track') {
     if (state.recording) return;
     cancelHold();
     state.track = Math.min(TRACKS - 1, Math.max(0, state.track + Number(arg)));
     if (state.mode === 'smp') state.selected = state.track;
     state.lastNote = null;
+    state.seqStep = null;
     persistState();
   } else if (kind === 'oct') {
-    state.octaves[state.track] = clampOctave(state.octaves[state.track] + Number(arg));
+    if (state.mode === 'seq') {
+      shiftNote(Number(arg));
+    } else {
+      state.octaves[state.track] = clampOctave(state.octaves[state.track] + Number(arg));
+      persistState();
+    }
+  } else if (kind === 'bpm') {
+    state.bpm = Math.min(MAX_BPM, Math.max(MIN_BPM, state.bpm + Number(arg)));
     persistState();
   }
   render();
 }
 
-// ---- ●ボタン: タップで録音、1秒長押しで削除 ----
-// 録音中は押した瞬間に止める。そうでないときは、離したときにタップか長押しかを見分ける。
-let hold = null; // { index, startedAt, timer, done }
+async function togglePlay() {
+  if (seq.isPlaying()) {
+    seq.stop();
+    state.playing = false;
+  } else {
+    try {
+      await resume();
+    } catch (err) {
+      console.error(err);
+    }
+    seq.start();
+    state.playing = true;
+  }
+  render();
+}
+
+// ---- ●ボタン ----
+// タップ: SMPではマイク録音、KEY/DRUMでは弾いた音をパターンに録る準備（赤くなる）。
+// 1秒長押し: SMPではパッドの音を消す、SEQでは今のトラックのパターンを消す。
+// マイク録音中は押した瞬間に止める。そうでないときは、離したときにタップか長押しかを見分ける。
+let hold = null; // { target: { kind: 'sample' | 'track', index }, startedAt, timer, done }
+
+function holdTarget() {
+  if (state.mode === 'smp') return { kind: 'sample', index: state.selected };
+  if (state.mode === 'seq') return { kind: 'track', index: state.track };
+  return null;
+}
+
+function hasContent(target) {
+  if (!target) return false;
+  if (target.kind === 'sample') return !!state.slots[target.index];
+  return state.pattern[target.index].some((n) => n != null);
+}
 
 function transport(action) {
-  if (state.mode !== 'smp') return;
   if (action === 'down') {
-    if (isRecording() || state.recording) {
+    if (state.mode === 'smp' && (isRecording() || state.recording)) {
       toggleRecording();
       return;
     }
     cancelHold();
-    const index = state.selected;
-    hold = { index, startedAt: performance.now(), done: false, timer: 0 };
-    if (state.slots[index]) {
+    const target = holdTarget();
+    hold = { target, startedAt: performance.now(), done: false, timer: 0 };
+    if (hasContent(target)) {
       hold.timer = setTimeout(() => {
         if (!hold) return;
         hold.done = true;
-        removeSample(hold.index);
+        clearTarget(hold.target);
       }, HOLD_TO_DELETE_MS);
     }
     render();
   } else if (hold) {
     const wasTap = !hold.done && performance.now() - hold.startedAt < HOLD_TO_DELETE_MS;
     cancelHold();
-    if (wasTap) toggleRecording();
+    if (wasTap) tapTransport();
     render();
+  }
+}
+
+function tapTransport() {
+  if (state.mode === 'smp') {
+    toggleRecording();
+  } else if (state.mode === 'key' || state.mode === 'drum') {
+    state.armed = !state.armed;
+  } else if (state.mode === 'seq') {
+    showMessage(`●長押しでTR${state.track + 1}を消去`);
   }
 }
 
@@ -180,13 +343,26 @@ function cancelHold() {
   state.holdProgress = null;
 }
 
-// 長押しの進み具合を画面用に更新する（音の入っていないパッドでは出さない）
+// 長押しの進み具合を画面用に更新する（消すものがないときは出さない）
 function updateHold() {
-  if (!hold || hold.done || !state.slots[hold.index]) {
+  if (!hold || hold.done || !hasContent(hold.target)) {
     state.holdProgress = null;
     return;
   }
   state.holdProgress = Math.min(1, (performance.now() - hold.startedAt) / HOLD_TO_DELETE_MS);
+  state.holdLabel = hold.target.kind === 'sample' ? '長押しで削除' : `長押しでTR${hold.target.index + 1}を消去`;
+}
+
+function clearTarget(target) {
+  state.holdProgress = null;
+  if (target.kind === 'sample') {
+    removeSample(target.index);
+  } else {
+    state.pattern[target.index].fill(null);
+    state.seqStep = null;
+    persistState();
+    showMessage(`TR${target.index + 1}のパターンを消しました`);
+  }
 }
 
 async function removeSample(index) {
@@ -194,7 +370,6 @@ async function removeSample(index) {
   if (!slot) return;
   stopSample(slot);
   state.slots[index] = null;
-  state.holdProgress = null;
   showMessage(`S${String(index + 1).padStart(2, '0')}を消しました`);
   try {
     await deleteSlot(index);
@@ -341,6 +516,16 @@ async function loadSaved() {
       if (Number.isInteger(saved.selected)) state.selected = Math.min(15, Math.max(0, saved.selected));
       if (Array.isArray(saved.octaves)) {
         state.octaves = state.octaves.map((_, i) => clampOctave(Number(saved.octaves[i]) || 0));
+      }
+      if (Number.isFinite(saved.bpm)) state.bpm = Math.min(MAX_BPM, Math.max(MIN_BPM, Math.round(saved.bpm)));
+      if (Number.isInteger(saved.seqNote)) state.seqNote = Math.min(MAX_NOTE, Math.max(MIN_NOTE, saved.seqNote));
+      if (Array.isArray(saved.pattern)) {
+        state.pattern = emptyPattern().map((row, t) =>
+          row.map((_, s) => {
+            const n = saved.pattern[t]?.[s];
+            return Number.isInteger(n) && n >= MIN_NOTE && n <= MAX_NOTE ? n : null;
+          })
+        );
       }
     }
     for (const { index, data, info } of await loadSlots()) {

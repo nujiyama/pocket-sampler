@@ -20,13 +20,19 @@
         <button type="button" class="mode" data-btn="mode:smp">SMP</button>
         <button type="button" class="mode" data-btn="mode:drum">DRUM</button>
         <button type="button" class="mode" data-btn="mode:key">KEY</button>
-        <button type="button" class="transport" id="transport" data-btn="transport" aria-label="録音">●</button>
+        <button type="button" class="mode" data-btn="mode:seq">SEQ</button>
       </div>
       <div class="row">
         <button type="button" data-btn="track:-1">TR−</button>
         <button type="button" data-btn="track:+1">TR+</button>
-        <button type="button" data-btn="oct:-1">OCT−</button>
-        <button type="button" data-btn="oct:+1">OCT+</button>
+        <button type="button" id="octDown" data-btn="oct:-1">OCT−</button>
+        <button type="button" id="octUp" data-btn="oct:+1">OCT+</button>
+      </div>
+      <div class="row">
+        <button type="button" class="play" id="play" data-btn="play" aria-label="再生">▶</button>
+        <button type="button" class="transport" id="transport" data-btn="transport" aria-label="録音">●</button>
+        <button type="button" data-btn="bpm:-1">BPM−</button>
+        <button type="button" data-btn="bpm:+1">BPM+</button>
       </div>
     </section>
 
