@@ -1,0 +1,179 @@
+:root {
+  --bg: #000;
+  --panel: #111;
+  --pad: #1b1b1b;
+  --pad-on: #2e2e2e;
+  --line: #3a3a3a;
+  --fg: #e8f4ff;
+  --dim: #7a8590;
+  --rec: #ff3b30;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  overscroll-behavior: none;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+
+#app {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100dvh;
+  max-width: 480px;
+  margin: 0 auto;
+  padding: calc(env(safe-area-inset-top) + 12px) 16px calc(env(safe-area-inset-bottom) + 16px);
+}
+
+.screen {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 6px;
+}
+
+#display {
+  display: block;
+  width: 100%;
+  aspect-ratio: 2 / 1;
+  background: #000;
+  border-radius: 4px;
+}
+
+.controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+button {
+  font: inherit;
+  font-size: 14px;
+  color: var(--fg);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 0;
+  touch-action: none;
+}
+
+button:disabled {
+  opacity: 0.35;
+}
+
+button.mode.active {
+  background: var(--fg);
+  color: #000;
+  border-color: var(--fg);
+}
+
+button.transport {
+  color: var(--rec);
+  font-size: 18px;
+  padding: 6px 0;
+}
+
+button.transport.recording {
+  background: var(--rec);
+  color: #000;
+  animation: blink 1s steps(2, start) infinite;
+}
+
+button.transport[hidden] {
+  display: block;
+  visibility: hidden;
+}
+
+@keyframes blink {
+  to {
+    opacity: 0.6;
+  }
+}
+
+.pads {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+  margin-top: auto;
+}
+
+.pad {
+  aspect-ratio: 1;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-start;
+  padding: 6px 8px;
+  font-size: 12px;
+  color: var(--dim);
+  background: var(--pad);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  touch-action: none;
+  transition: background 60ms linear;
+}
+
+.pad.has {
+  background: var(--pad-on);
+  color: var(--fg);
+  border-color: #5a6670;
+}
+
+.pad.root {
+  border-color: var(--fg);
+}
+
+.pad.sel {
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
+}
+
+.pad.hit {
+  background: var(--fg);
+  color: #000;
+  transition: none;
+}
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  background: rgba(0, 0, 0, 0.92);
+  color: var(--dim);
+  font-size: 13px;
+  text-align: center;
+  padding: 16px;
+}
+
+.overlay[hidden] {
+  display: none;
+}
+
+.overlay button {
+  font-size: 18px;
+  padding: 18px 28px;
+  background: var(--fg);
+  color: #000;
+  border: none;
+}

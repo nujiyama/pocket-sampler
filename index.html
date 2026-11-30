@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#000000">
+  <title>Pocket Sampler</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="app">
+    <section class="screen">
+      <canvas id="display" aria-label="表示"></canvas>
+    </section>
+
+    <section class="controls" id="controls">
+      <div class="row">
+        <button type="button" class="mode" data-btn="mode:rec">REC</button>
+        <button type="button" class="mode" data-btn="mode:drum">DRUM</button>
+        <button type="button" class="mode" data-btn="mode:key">KEY</button>
+        <button type="button" class="transport" id="transport" data-btn="transport" aria-label="録音">●</button>
+      </div>
+      <div class="row">
+        <button type="button" data-btn="track:-1">TR−</button>
+        <button type="button" data-btn="track:+1">TR+</button>
+        <button type="button" data-btn="oct:-1">OCT−</button>
+        <button type="button" data-btn="oct:+1">OCT+</button>
+      </div>
+    </section>
+
+    <section class="pads" id="pads" aria-label="16パッド"></section>
+  </main>
+
+  <div class="overlay" id="start">
+    <button type="button" id="startBtn">タップして開始</button>
+    <p>音を出すには最初に一度タップが必要です</p>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

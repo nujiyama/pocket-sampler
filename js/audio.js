@@ -1,0 +1,101 @@
+// 音源エンジン。AudioContext、ボイス管理（最大16音）、サンプル再生。
+let ctx = null;
+let master = null;
+
+const MAX_VOICES = 16;
+const voices = []; // 古い順
+
+export function getContext() {
+  if (!ctx) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    ctx = new AC({ latencyHint: 'interactive' });
+    master = ctx.createGain();
+    master.gain.value = 0.9;
+    master.connect(ctx.destination);
+  }
+  return ctx;
+}
+
+/** ブラウザの決まりで、最初のタップの中で呼ぶ必要がある */
+export async function resume() {
+  const c = getContext();
+  if (c.state !== 'running') await c.resume();
+}
+
+/** 端末ごとの遅れ（ミリ秒）。outputLatency は未対応の端末では0 */
+export function latencyMs() {
+  const c = getContext();
+  return {
+    base: (c.baseLatency || 0) * 1000,
+    output: (c.outputLatency || 0) * 1000,
+  };
+}
+
+/** PCM（モノラル Float32Array）から AudioBuffer を作る */
+export function makeBuffer(data, sampleRate) {
+  const c = getContext();
+  const buf = c.createBuffer(1, Math.max(1, data.length), sampleRate);
+  buf.copyToChannel(data, 0);
+  return buf;
+}
+
+/**
+ * サンプルを鳴らす。sample = { buffer, start, end }（start/endは秒）
+ * rate は再生速度（音程）。tag をつけると stopTagged で止められる。
+ */
+export function play(sample, { rate = 1, gain = 1, tag = null } = {}) {
+  const c = getContext();
+  if (voices.length >= MAX_VOICES) stopVoice(voices[0], 0.005);
+
+  const dur = sample.buffer.duration;
+  const start = Math.min(Math.max(0, sample.start), dur);
+  const end = Math.min(Math.max(start + 0.001, sample.end), dur);
+
+  const src = c.createBufferSource();
+  src.buffer = sample.buffer;
+  src.playbackRate.value = rate;
+
+  const g = c.createGain();
+  src.connect(g).connect(master);
+
+  // 予約は「今の時刻」基準。2msのフェードインでプチッという音を防ぐ
+  const t = c.currentTime;
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(gain, t + 0.002);
+  // start の第3引数は「バッファ上の秒数」なので、再生速度を変えても切り出し範囲は同じ
+  src.start(t, start, end - start);
+
+  const voice = { src, g, tag };
+  voices.push(voice);
+  src.onended = () => {
+    removeVoice(voice);
+    src.disconnect();
+    g.disconnect();
+  };
+  return voice;
+}
+
+export function stopVoice(voice, release = 0.03) {
+  if (!voice) return;
+  const c = getContext();
+  const t = c.currentTime;
+  const p = voice.g.gain;
+  p.cancelScheduledValues(t);
+  p.setValueAtTime(p.value, t);
+  p.linearRampToValueAtTime(0, t + release);
+  try {
+    voice.src.stop(t + release + 0.01);
+  } catch {
+    // すでに止まっている
+  }
+  removeVoice(voice);
+}
+
+export function stopTagged(tag, release = 0.03) {
+  for (const v of [...voices]) if (v.tag === tag) stopVoice(v, release);
+}
+
+function removeVoice(voice) {
+  const i = voices.indexOf(voice);
+  if (i >= 0) voices.splice(i, 1);
+}
