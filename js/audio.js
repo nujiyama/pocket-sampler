@@ -91,6 +91,11 @@ export function stopVoice(voice, release = 0.03) {
   removeVoice(voice);
 }
 
+/** そのサンプルを鳴らしている音を全部止める（削除するとき） */
+export function stopSample(sample, release = 0.02) {
+  for (const v of [...voices]) if (v.sample === sample) stopVoice(v, release);
+}
+
 export function stopTagged(tag, release = 0.03) {
   for (const v of [...voices]) if (v.tag === tag) stopVoice(v, release);
 }

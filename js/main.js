@@ -3,10 +3,10 @@
 // スロットとトラック:
 //   スロットは16個（DRUMモードの16パッド）。トラック1〜8はスロット1〜8の音を使う。
 //   KEYモードでは今のトラックの音を、16パッドで半音ずつ鳴らす。
-import { resume, play, stopTagged, makeBuffer, latencyMs, playheads } from './audio.js';
+import { resume, play, stopTagged, stopSample, makeBuffer, latencyMs, playheads } from './audio.js';
 import { keyNote, rateFor, clampOctave, BASE_NOTE } from './pitch.js';
 import { startRecording, stopRecording, isRecording, isSupported } from './recorder.js';
-import { saveSlot, saveSlotInfo, loadSlots, saveState, loadState, requestPersist } from './store.js';
+import { saveSlot, saveSlotInfo, deleteSlot, loadSlots, saveState, loadState, requestPersist } from './store.js';
 import { buildPads, renderPads, renderControls, flashPad, createDisplay, targetSlot } from './ui.js';
 import { onInput } from './input/bus.js';
 import { attachTouch } from './input/touch.js';
@@ -14,9 +14,11 @@ import { attachKeyboard } from './input/keyboard.js';
 
 const TRACKS = 8;
 const MIN_RECORD_SECONDS = 0.05;
+const HOLD_TO_DELETE_MS = 1000;
+const MODES = ['smp', 'drum', 'key'];
 
 const state = {
-  mode: 'drum', // 'rec' | 'drum' | 'key'
+  mode: 'drum', // 'smp' | 'drum' | 'key'
   track: 0, // 0-7
   selected: 0, // REC/DRUMで選んでいるスロット 0-15
   octaves: new Array(TRACKS).fill(0),
@@ -26,6 +28,7 @@ const state = {
   recLevel: 0,
   lastNote: null,
   latency: null,
+  holdProgress: null, // ●長押し中の進み 0-1（長押ししていないときは null）
   message: '',
 };
 
@@ -47,12 +50,13 @@ function render() {
   requestAnimationFrame(() => {
     frameRequested = false;
     if (started) state.latency = latencyMs();
+    updateHold();
     renderPads(pads, state);
     renderControls(controlsEl, state);
     const heads = state.recording ? [] : playheads(state.slots[targetSlot(state)]);
     display.draw(state, heads);
     // 鳴っている間は毎フレーム描き直して再生位置を動かす
-    if (heads.length) render();
+    if (heads.length || state.holdProgress != null) render();
   });
 }
 
@@ -78,8 +82,9 @@ onInput((ev) => {
   if (ev.type === 'pad') {
     if (ev.action === 'down') padDown(ev.index, ev.velocity);
     else padUp(ev.index);
-  } else if (ev.type === 'button' && ev.action === 'down') {
-    button(ev.name);
+  } else if (ev.type === 'button') {
+    if (ev.name === 'transport') transport(ev.action);
+    else if (ev.action === 'down') button(ev.name);
   }
 });
 
@@ -96,8 +101,9 @@ function padDown(i, velocity = 1) {
     return;
   }
 
-  if (state.mode === 'rec') {
+  if (state.mode === 'smp') {
     if (state.recording) return; // 録音中は録音先を変えない
+    if (hold && hold.index !== i) cancelHold();
     state.selected = i;
     if (i < TRACKS) state.track = i;
     persistState();
@@ -118,16 +124,16 @@ function padUp(i) {
 function button(name) {
   const [kind, arg] = name.split(':');
   if (kind === 'mode') {
-    if (state.recording || !['rec', 'drum', 'key'].includes(arg)) return;
+    if (state.recording || !MODES.includes(arg)) return;
+    cancelHold();
     state.mode = arg;
     state.lastNote = null;
     persistState();
-  } else if (kind === 'transport') {
-    if (state.mode === 'rec') toggleRecording();
   } else if (kind === 'track') {
     if (state.recording) return;
+    cancelHold();
     state.track = Math.min(TRACKS - 1, Math.max(0, state.track + Number(arg)));
-    if (state.mode === 'rec') state.selected = state.track;
+    if (state.mode === 'smp') state.selected = state.track;
     state.lastNote = null;
     persistState();
   } else if (kind === 'oct') {
@@ -135,6 +141,67 @@ function button(name) {
     persistState();
   }
   render();
+}
+
+// ---- ●ボタン: タップで録音、1秒長押しで削除 ----
+// 録音中は押した瞬間に止める。そうでないときは、離したときにタップか長押しかを見分ける。
+let hold = null; // { index, startedAt, timer, done }
+
+function transport(action) {
+  if (state.mode !== 'smp') return;
+  if (action === 'down') {
+    if (isRecording() || state.recording) {
+      toggleRecording();
+      return;
+    }
+    cancelHold();
+    const index = state.selected;
+    hold = { index, startedAt: performance.now(), done: false, timer: 0 };
+    if (state.slots[index]) {
+      hold.timer = setTimeout(() => {
+        if (!hold) return;
+        hold.done = true;
+        removeSample(hold.index);
+      }, HOLD_TO_DELETE_MS);
+    }
+    render();
+  } else if (hold) {
+    const wasTap = !hold.done && performance.now() - hold.startedAt < HOLD_TO_DELETE_MS;
+    cancelHold();
+    if (wasTap) toggleRecording();
+    render();
+  }
+}
+
+function cancelHold() {
+  if (!hold) return;
+  clearTimeout(hold.timer);
+  hold = null;
+  state.holdProgress = null;
+}
+
+// 長押しの進み具合を画面用に更新する（音の入っていないパッドでは出さない）
+function updateHold() {
+  if (!hold || hold.done || !state.slots[hold.index]) {
+    state.holdProgress = null;
+    return;
+  }
+  state.holdProgress = Math.min(1, (performance.now() - hold.startedAt) / HOLD_TO_DELETE_MS);
+}
+
+async function removeSample(index) {
+  const slot = state.slots[index];
+  if (!slot) return;
+  stopSample(slot);
+  state.slots[index] = null;
+  state.holdProgress = null;
+  showMessage(`S${String(index + 1).padStart(2, '0')}を消しました`);
+  try {
+    await deleteSlot(index);
+  } catch (err) {
+    console.error(err);
+    showMessage('削除を保存できませんでした');
+  }
 }
 
 // ---- 録音 ----
@@ -214,7 +281,7 @@ async function finishRecording() {
 // ---- 波形の開始点・終了点を指で動かす（RECモード） ----
 let dragging = null; // 'start' | 'end'
 canvas.addEventListener('pointerdown', (e) => {
-  if (!started || state.mode !== 'rec' || state.recording) return;
+  if (!started || state.mode !== 'smp' || state.recording) return;
   const slot = state.slots[targetSlot(state)];
   if (!slot) return;
   e.preventDefault();
@@ -268,7 +335,8 @@ async function loadSaved() {
   try {
     const saved = await loadState();
     if (saved) {
-      if (['rec', 'drum', 'key'].includes(saved.mode)) state.mode = saved.mode;
+      const mode = saved.mode === 'rec' ? 'smp' : saved.mode; // 前の版の名前
+      if (MODES.includes(mode)) state.mode = mode;
       if (Number.isInteger(saved.track)) state.track = Math.min(TRACKS - 1, Math.max(0, saved.track));
       if (Number.isInteger(saved.selected)) state.selected = Math.min(15, Math.max(0, saved.selected));
       if (Array.isArray(saved.octaves)) {

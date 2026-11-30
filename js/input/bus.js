@@ -5,7 +5,7 @@
 // イベントの形:
 //   { source: 'touch' | 'keyboard' | 'gamepad' | 'midi',
 //     type: 'pad', index: 0-15, action: 'down' | 'up', velocity: 0-1 }
-//   { source, type: 'button', name: 'mode:rec' | 'transport' | 'track:+1' | ..., action: 'down' }
+//   { source, type: 'button', name: 'mode:smp' | 'transport' | 'track:+1' | ..., action: 'down' | 'up' }
 
 const listeners = new Set();
 

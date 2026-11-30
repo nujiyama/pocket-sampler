@@ -56,7 +56,7 @@ export function renderControls(controlsEl, state) {
     b.classList.toggle('active', b.dataset.btn === `mode:${state.mode}`);
   }
   const transport = controlsEl.querySelector('#transport');
-  transport.hidden = state.mode !== 'rec';
+  transport.hidden = state.mode !== 'smp';
   transport.classList.toggle('recording', state.recording);
   transport.textContent = state.recording ? '■' : '●';
   transport.setAttribute('aria-label', state.recording ? '録音を止める' : '録音');
@@ -122,10 +122,12 @@ export function createDisplay(canvas) {
     g.fillText(statusLine(state, slot), w * 0.03, h * 0.2);
 
     // 波形
-    if (state.recording) {
+    if (state.holdProgress != null) {
+      drawHold(g, state.holdProgress, slot);
+    } else if (state.recording) {
       drawLevel(g, state);
     } else if (slot) {
-      drawWave(g, slot, state.mode === 'rec', heads);
+      drawWave(g, slot, state.mode === 'smp', heads);
     } else {
       const r = wave();
       g.strokeStyle = dim;
@@ -138,7 +140,8 @@ export function createDisplay(canvas) {
 
   function statusLine(state, slot) {
     if (state.message) return state.message;
-    if (state.mode === 'rec') {
+    if (state.mode === 'smp') {
+      if (state.holdProgress != null) return '長押しで削除';
       if (state.recording) return `● REC ${state.recSeconds.toFixed(1)}s`;
       if (!slot) return '空き ●で録音';
       return `S ${slot.start.toFixed(2)}  E ${slot.end.toFixed(2)}`;
@@ -160,6 +163,20 @@ export function createDisplay(canvas) {
     g.fillRect(r.left, mid - half * 0.25, barW, half * 0.5);
     g.strokeStyle = dim;
     g.strokeRect(r.left, mid - half * 0.25, r.right - r.left, half * 0.5);
+  }
+
+  // ●長押しの進み具合。いっぱいになると消える
+  function drawHold(g, progress, slot) {
+    if (slot) drawWave(g, slot, false, []);
+    const r = wave();
+    const barH = (r.bottom - r.top) * 0.18;
+    const y = r.bottom - barH;
+    g.fillStyle = '#000';
+    g.fillRect(r.left, y, r.right - r.left, barH);
+    g.fillStyle = '#ff3b30';
+    g.fillRect(r.left, y, (r.right - r.left) * Math.min(1, progress), barH);
+    g.strokeStyle = '#ff3b30';
+    g.strokeRect(r.left, y, r.right - r.left, barH);
   }
 
   function drawWave(g, slot, showMarkers, heads) {

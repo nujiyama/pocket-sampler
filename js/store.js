@@ -53,6 +53,14 @@ function slotInfo(slot) {
   return { name: slot.name, sampleRate: slot.sampleRate, start: slot.start, end: slot.end, root: slot.root };
 }
 
+/** スロットの音と情報を消す */
+export function deleteSlot(index) {
+  return tx(['audio', 'slots'], 'readwrite', (t) => {
+    t.objectStore('audio').delete(index);
+    t.objectStore('slots').delete(index);
+  });
+}
+
 /** 保存済みのスロットを全部読む。戻り値は [{ index, data, info }] */
 export async function loadSlots() {
   const out = [];

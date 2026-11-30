@@ -1,6 +1,6 @@
 // オフラインでも開けるようにするservice worker。
 // 通信できるときは常に最新を取りに行き（network-first）、取れないときだけキャッシュを使う。
-const CACHE = 'pocket-sampler-v3';
+const CACHE = 'pocket-sampler-v4';
 const ASSETS = [
   './',
   './index.html',

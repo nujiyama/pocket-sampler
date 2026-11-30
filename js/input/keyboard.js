@@ -9,7 +9,7 @@ const BUTTON_KEYS = {
   ArrowDown: 'oct:-1',
   ArrowUp: 'oct:+1',
   ' ': 'transport',
-  F1: 'mode:rec',
+  F1: 'mode:smp',
   F2: 'mode:drum',
   F3: 'mode:key',
 };
@@ -32,6 +32,11 @@ export function attachKeyboard() {
 
   window.addEventListener('keyup', (e) => {
     const index = PAD_KEYS.indexOf(e.key.toLowerCase());
-    if (index >= 0) emit({ source: 'keyboard', type: 'pad', index, action: 'up', velocity: 0 });
+    if (index >= 0) {
+      emit({ source: 'keyboard', type: 'pad', index, action: 'up', velocity: 0 });
+      return;
+    }
+    const name = BUTTON_KEYS[e.key];
+    if (name) emit({ source: 'keyboard', type: 'button', name, action: 'up' });
   });
 }
