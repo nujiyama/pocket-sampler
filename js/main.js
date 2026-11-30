@@ -3,7 +3,7 @@
 // スロットとトラック:
 //   スロットは16個（DRUMモードの16パッド）。トラック1〜8はスロット1〜8の音を使う。
 //   KEYモードでは今のトラックの音を、16パッドで半音ずつ鳴らす。
-import { resume, play, stopTagged, makeBuffer, latencyMs } from './audio.js';
+import { resume, play, stopTagged, makeBuffer, latencyMs, playheads } from './audio.js';
 import { keyNote, rateFor, clampOctave, BASE_NOTE } from './pitch.js';
 import { startRecording, stopRecording, isRecording, isSupported } from './recorder.js';
 import { saveSlot, saveSlotInfo, loadSlots, saveState, loadState, requestPersist } from './store.js';
@@ -49,7 +49,10 @@ function render() {
     if (started) state.latency = latencyMs();
     renderPads(pads, state);
     renderControls(controlsEl, state);
-    display.draw(state);
+    const heads = state.recording ? [] : playheads(state.slots[targetSlot(state)]);
+    display.draw(state, heads);
+    // 鳴っている間は毎フレーム描き直して再生位置を動かす
+    if (heads.length) render();
   });
 }
 

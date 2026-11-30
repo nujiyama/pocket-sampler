@@ -114,13 +114,23 @@ button.transport[hidden] {
   }
 }
 
+/* パッドの入る場所。残りの高さを全部使い、その中に正方形の4x4を下寄せで置く */
+.pad-area {
+  flex: 1 1 auto;
+  min-height: 0;
+  container-type: size;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
 .pads {
+  width: min(100cqw, 100cqh);
+  height: min(100cqw, 100cqh);
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   grid-template-rows: repeat(4, 1fr);
   gap: 10px;
-  flex: 1 1 auto;
-  min-height: 0;
 }
 
 .pad {

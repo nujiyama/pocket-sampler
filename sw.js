@@ -1,6 +1,6 @@
 // オフラインでも開けるようにするservice worker。
 // 通信できるときは常に最新を取りに行き（network-first）、取れないときだけキャッシュを使う。
-const CACHE = 'pocket-sampler-v2';
+const CACHE = 'pocket-sampler-v3';
 const ASSETS = [
   './',
   './index.html',
@@ -21,7 +21,7 @@ const ASSETS = [
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)));
+  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS.map((u) => new Request(u, { cache: 'reload' })))));
   self.skipWaiting();
 });
 
@@ -36,8 +36,10 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
   event.respondWith(
-    fetch(req)
+    // ブラウザのHTTPキャッシュに古いファイルが残っていても、必ずサーバーに確かめる
+    fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' })
       .then((res) => {
+        if (!res.ok) return res;
         const copy = res.clone();
         caches.open(CACHE).then((c) => c.put(req, copy));
         return res;

@@ -84,7 +84,7 @@ export function createDisplay(canvas) {
   // 波形の上下の範囲（canvas座標）
   const wave = () => ({ top: h * 0.4, bottom: h * 0.96, left: w * 0.02, right: w * 0.98 });
 
-  function draw(state) {
+  function draw(state, heads = []) {
     resize();
     const g = canvas.getContext('2d');
     g.fillStyle = '#000';
@@ -125,7 +125,7 @@ export function createDisplay(canvas) {
     if (state.recording) {
       drawLevel(g, state);
     } else if (slot) {
-      drawWave(g, slot, state.mode === 'rec');
+      drawWave(g, slot, state.mode === 'rec', heads);
     } else {
       const r = wave();
       g.strokeStyle = dim;
@@ -162,7 +162,7 @@ export function createDisplay(canvas) {
     g.strokeRect(r.left, mid - half * 0.25, r.right - r.left, half * 0.5);
   }
 
-  function drawWave(g, slot, showMarkers) {
+  function drawWave(g, slot, showMarkers, heads) {
     const r = wave();
     const cols = Math.max(1, Math.round(r.right - r.left));
     const peaks = peaksFor(slot, cols);
@@ -195,6 +195,13 @@ export function createDisplay(canvas) {
       g.fillText('S', sx + 3 * dpr, r.bottom);
       g.textAlign = 'right';
       g.fillText('E', ex - 3 * dpr, r.bottom);
+    }
+
+    // 再生位置
+    g.fillStyle = '#ff3b30';
+    for (const pos of heads) {
+      const px = r.left + (pos / dur) * cols;
+      g.fillRect(px - dpr, r.top, 2 * dpr, r.bottom - r.top);
     }
   }
 

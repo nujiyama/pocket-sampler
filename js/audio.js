@@ -65,7 +65,7 @@ export function play(sample, { rate = 1, gain = 1, tag = null } = {}) {
   // start の第3引数は「バッファ上の秒数」なので、再生速度を変えても切り出し範囲は同じ
   src.start(t, start, end - start);
 
-  const voice = { src, g, tag };
+  const voice = { src, g, tag, sample, t0: t, start, end, rate };
   voices.push(voice);
   src.onended = () => {
     removeVoice(voice);
@@ -93,6 +93,23 @@ export function stopVoice(voice, release = 0.03) {
 
 export function stopTagged(tag, release = 0.03) {
   for (const v of [...voices]) if (v.tag === tag) stopVoice(v, release);
+}
+
+/**
+ * そのサンプルを今鳴らしている位置（サンプル内の秒）の一覧。波形に再生位置を描くため。
+ * 端末の出力の遅れの分だけ戻して、耳に聞こえている位置に合わせる。
+ */
+export function playheads(sample) {
+  if (!ctx || !sample) return [];
+  const lag = (ctx.baseLatency || 0) + (ctx.outputLatency || 0);
+  const now = ctx.currentTime;
+  const out = [];
+  for (const v of voices) {
+    if (v.sample !== sample) continue;
+    const pos = v.start + Math.max(0, now - v.t0 - lag) * v.rate;
+    if (pos < v.end) out.push(pos);
+  }
+  return out;
 }
 
 function removeVoice(voice) {
